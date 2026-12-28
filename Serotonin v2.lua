@@ -14347,7 +14347,6 @@ if not okWin or not Window then
 end
 local Tabs = {
     Combat    = Window:AddTab('Combat'),
-    Rage      = Window:AddTab('Rage'),
     ESP       = Window:AddTab('ESP'),
     Visuals   = Window:AddTab('Visuals'),
     HUD       = Window:AddTab('HUD'),
@@ -14434,6 +14433,12 @@ do
         Callback=function(v) Config.TriggerKey = v end })
     TB:AddToggle('TriggerAimingOnly', { Text='Only when aiming', Default=Config.TriggerAimingOnly,
     	Callback=function(v) Config.TriggerAimingOnly = v end })
+    -- Same setting as Targeting > Team check, so it covers aim modes too.
+    TB:AddToggle('TriggerTeamCheck', { Text='Team check', Default=Config.TeamCheck,
+        Callback=function(v)
+            Config.TeamCheck = v
+            if Toggles.TeamCheck and Toggles.TeamCheck.Value ~= v then Toggles.TeamCheck:SetValue(v) end
+        end })
     TB:AddToggle('TriggerHeadOnly', { Text='Head only', Default=Config.TriggerHeadOnly,
         Callback=function(v) Config.TriggerHeadOnly = v end })
     TB:AddToggle('TriggerScopeCheck', { Text='Scope check', Default=Config.TriggerScopeCheck,
@@ -14550,7 +14555,11 @@ do
         Callback=function(v) Config.AimbotDirectCamera = v end })
     local L2 = Tabs.Combat:AddLeftGroupbox('Targeting')
     L2:AddToggle('TeamCheck', { Text='Team check', Default=Config.TeamCheck,
-        Callback=function(v) Config.TeamCheck = v end })
+        Callback=function(v)
+            Config.TeamCheck = v
+            local other = Toggles.TriggerTeamCheck
+            if other and other.Value ~= v then other:SetValue(v) end
+        end })
     L2:AddToggle('AvoidDeflect', { Text='Avoid deflecting katanas', Default=Config.AvoidDeflect,
         Callback=function(v) Config.AvoidDeflect = v end })
     L2:AddToggle('PredictiveLead', { Text='Predictive lead', Default=Config.PredictiveLead,
@@ -14569,100 +14578,6 @@ do
         Min=0, Max=200, Rounding=0,
         Callback=function(v) Config.ServerProcessingMs = v end })
 end
-do (function()
-    local LTB = Tabs.Rage:AddLeftTabbox('Combat')
-    local CORE = LTB:AddTab('Core')
-    local DEF  = LTB:AddTab('Defense')
-    CORE:AddToggle('Rage', { Text='Enable Rage', Default=Config.Rage,
-        Callback=function(v) if v then Rage.enable() else Rage.disable() end end })
-        :AddKeyPicker('RageToggleKey', { Default='None', Mode='Toggle', SyncToggleState=true, Text='Rage' })
-    CORE:AddDropdown('RageMode', { Values={'Polar','Orbit'},
-        Default=Config.RageMode, Text='Rage mode',
-        Callback=function(v)
-            Config.RageMode = v
-            if Config.Rage then Rage.enable() end
-        end })
-    CORE:AddDivider('Engine')
-    CORE:AddDropdown('RageGumMode', { Values={'off','lite','on'},
-        Default=Config.RageGumMode, Text='Gum',
-        Callback=function(v) Config.RageGumMode = v end })
-    CORE:AddDropdown('RageVoidDepth', { Values={'shallow','deep'},
-        Default=Config.RageVoidDepth, Text='Hide depth',
-        Callback=function(v) Config.RageVoidDepth = v end })
-    CORE:AddToggle('RageGatePoison', { Text='Gate poison', Default=Config.RageGatePoison, Risky=true,
-        Callback=function(v) Config.RageGatePoison = v end })
-    CORE:AddToggle('RagePredictPrefire', { Text='Prefire resurface', Default=Config.RagePredictPrefire,
-        Callback=function(v) Config.RagePredictPrefire = v end })
-    CORE:AddDivider('Engagement')
-    CORE:AddToggle('RageSkipImmune', { Text='Hold fire on immune targets', Default=Config.RageSkipImmune,
-        Callback=function(v) Config.RageSkipImmune = v end })
-    CORE:AddToggle('RagePrioritizeHackers', { Text='Target cheaters first', Default=Config.RagePrioritizeHackers,
-        Callback=function(v) Config.RagePrioritizeHackers = v end })
-    local orbitDep = CORE:AddDependencyBox()
-    orbitDep:AddSlider('RageCombatOrbitRadius', { Text='Orbit radius',
-        Default=Config.RageCombatOrbitRadius, Min=20, Max=380, Rounding=0,
-        Callback=function(v) Config.RageCombatOrbitRadius = v end })
-    orbitDep:AddSlider('RageOrbitDwell', { Text='Vantage time',
-        Default=Config.RageOrbitDwell, Min=0.10, Max=0.60, Rounding=2,
-        Callback=function(v) Config.RageOrbitDwell = v end })
-    orbitDep:AddSlider('RageCombatOrbitHeight', { Text='Orbit height',
-        Default=Config.RageCombatOrbitHeight, Min=0, Max=40, Rounding=0,
-        Callback=function(v) Config.RageCombatOrbitHeight = v end })
-    orbitDep:AddToggle('RageCombatOrbitJitter', { Text='Vertical jitter',
-        Default=Config.RageCombatOrbitJitter,
-        Callback=function(v) Config.RageCombatOrbitJitter = v end })
-    orbitDep:AddSlider('RagePBEyeUp', { Text='Eye height',
-        Default=Config.RagePBEyeUp, Min=1, Max=12, Rounding=0,
-        Callback=function(v) Config.RagePBEyeUp = v end })
-    orbitDep:SetupDependencies({ { Options.RageMode, 'Orbit' } })
-    DEF:AddDivider('Bait pulse')
-    DEF:AddToggle('RageAttackTranslocate', { Text='Bait Pulse', Default=Config.RageAttackTranslocate,
-        Callback=function(v) Config.RageAttackTranslocate = v end })
-    DEF:AddDivider('Park transport')
-    DEF:AddDropdown('RageRestoreMode', { Values={'auto','none','render','kerp'},
-        Default=Config.RageRestoreMode, Text='Park transport',
-        Callback=function(v) Config.RageRestoreMode = v end })
-    DEF:AddLabel('auto: kerp <-> render on round losses to your target')
-    local WEP = Tabs.Rage:AddRightGroupbox('Weapon')
-    WEP:AddDivider('On empty magazine')
-    WEP:AddDropdown('RageOnEmpty', { Values={'Swap','Reload'},
-        Default=(Config.RageOnEmpty or 'Swap'), Text='Action',
-        Callback=function(v) Config.RageOnEmpty = v end })
-    WEP:AddDropdown('RagePreferredSlot', { Values={'Primary','Secondary','Melee'},
-        Default=(Config.RagePreferredSlot or 'Primary'), Text='Prefer slot',
-        Callback=function(v) Config.RagePreferredSlot = v end })
-    local B = Tabs.Rage:AddRightGroupbox('Melee')
-    B:AddToggle('AvoidDeflect', { Text='Avoid katana deflect', Default=Config.AvoidDeflect,
-        Callback=function(v) Config.AvoidDeflect = v end })
-    B:AddToggle('RageShieldBackstab', { Text='Riot shield bypass', Default=Config.RageShieldBackstab,
-        Callback=function(v) Config.RageShieldBackstab = v end })
-    B:AddToggle('RageKnifeBackstab', { Text='Force knife backstabs', Default=Config.RageKnifeBackstab,
-        Callback=function(v) Config.RageKnifeBackstab = v end })
-    local DR = Tabs.Rage:AddRightGroupbox('Auto Collect Drops')
-    DR:AddToggle('AutoCollectDrops', { Text='Auto collect drops', Default=(Config.AutoCollectDrops or false),
-        Callback=function(v) Config.AutoCollectDrops = v end })
-    local drDep = DR:AddDependencyBox()
-    drDep:AddToggle('CollectHealth', { Text='Health packs', Default=(Config.CollectHealth ~= false),
-        Callback=function(v) Config.CollectHealth = v end })
-    drDep:AddToggle('CollectAmmo', { Text='Ammo packs', Default=(Config.CollectAmmo ~= false),
-        Callback=function(v) Config.CollectAmmo = v end })
-    local ffaStatusLabel = drDep:AddLabel('Mode: Checking...')
-    task.spawn(function()
-        while true do
-            task.wait(1.5)
-            pcall(function()
-                if ffaStatusLabel and ffaStatusLabel.SetText then
-                    if isFfaMode() then
-                        ffaStatusLabel:SetText('Mode: FFA (Active)')
-                    else
-                        ffaStatusLabel:SetText('Mode: Not FFA (Standby)')
-                    end
-                end
-            end)
-        end
-    end)
-    drDep:SetupDependencies({ { Toggles.AutoCollectDrops, true } })
-end)() end
 do
     local GRAD_MODES = {'Solid','Gradient'}
     local W = Color3.fromRGB(255, 255, 255)
@@ -15440,6 +15355,10 @@ do
             if State[stateKey] then
                 State[stateKey] = nil
             else
+                -- Locking with the triggerbot off switches it on.
+                if stateKey == "LockTrig" and not Config.Trigger then
+                    Toggles.Trigger:SetValue(true)
+                end
                 State[stateKey] = nearestToCrosshair()
                 if not State[stateKey] then Library:Notify(title .. ": no target found", 2) end
             end
