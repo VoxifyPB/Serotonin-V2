@@ -539,6 +539,9 @@ local Config = {
     AimbotJumpDamping = 40,
     AimbotMode = "Default",
     TriggerAim = false,
+    TriggerAssist = true,
+    TriggerLockStrength = 30,
+    FullAuto = false,
     AimbotModeSpeed = 0.1,
     AimbotCancelSprings = true,
     AimbotCurvedFlick = false,
@@ -11679,7 +11682,7 @@ local Aimbot = {}
         end
         local bP, bPart, bAng, bScore = nil, nil, math.huge, math.huge
         local cPart, cAng, cOK = nil, math.huge, false
-        local lockP = (Config.Aimbot and State.LockAim) or (Config.Trigger and Config.TriggerAim and State.LockTrig) or nil
+        local lockP = (Config.Aimbot and State.LockAim) or (Config.Trigger and State.LockTrig) or nil
         if lockP and not (lockP.Parent and validFor(lockP)) then lockP = nil end
         for _, pl in ipairs(getSafePlayers()) do
             if pl ~= lp and validFor(pl) and (lockP == nil or pl == lockP) then
@@ -11883,7 +11886,35 @@ local Aimbot = {}
         end
         _sx, _sy = 0, 0
         updateDraw()
-        local trigAim = Config.Trigger and Config.TriggerAim
+        local trigAim = Config.Trigger and (Config.TriggerAim or Config.TriggerAssist or State.LockTrig ~= nil)
+        -- Trigger aim follows the same "only when aiming" rule as the shot.
+        if trigAim and Config.TriggerAimingOnly then
+            local lf = Rivals.Fighter and Rivals.Fighter.LocalFighter
+            local it = lf and lf.EquippedItem
+            local ok, aiming = false, nil
+            if it then ok, aiming = pcall(it.Get, it, "IsAiming") end
+            if not ok or aiming == nil then
+                aiming = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+            end
+            trigAim = aiming == true
+        end
+        -- Trigger aim lasts only while shooting: held click or a recent trigger shot.
+        if trigAim then
+            trigAim = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+                or tick() - (State.TrigShotAt or 0) <= 0.3
+        end
+        -- No trigger lock while reloading or out of ammo.
+        if trigAim then
+            local lf = Rivals.Fighter and Rivals.Fighter.LocalFighter
+            local it = lf and lf.EquippedItem
+            if it then
+                local okR, reloading = pcall(function() return (it._reload_cooldown or 0) > tick() end)
+                local okA, ammo = pcall(function() return it:Get("Ammo") end)
+                if (okR and reloading) or (okA and type(ammo) == "number" and ammo <= 0) then
+                    trigAim = false
+                end
+            end
+        end
         if not (Config.Aimbot or trigAim) then
             State.AimbotKeyHeld = false
             clearTarget()
@@ -12125,6 +12156,24 @@ local Aimbot = {}
             cy, _spVy = damp(errYaw, _spVy)
             cp, _spVp = damp(errPit, _spVp)
         end
+        -- The lock button locks fully. Otherwise only help within 6 degrees.
+        if trigAim and not Config.Aimbot then
+            if State.LockTrig then
+                -- Ease toward the locked player instead of snapping.
+                local pull = math.min(1, dt * (Config.TriggerLockStrength or 30) * 0.2)
+                cy, cp = errYaw * pull, errPit * pull
+                _spVy, _spVp = 0, 0
+            elseif aimMode ~= "Lock" then
+                local off = math.sqrt(errYaw * errYaw + errPit * errPit)
+                if off > 6 * D2R or off < 0.6 * D2R then
+                    cy, cp = 0, 0
+                    _spVy, _spVp = 0, 0
+                elseif aimMode == "Default" then
+                    local pull = math.min(1, dt * (Config.TriggerLockStrength or 30) * 0.2)
+                    cy, cp = errYaw * pull, errPit * pull
+                end
+            end
+        end
         cp = math.clamp(curPit + cp, -PITCH_LIMIT, PITCH_LIMIT) - curPit
         if _gx == 0 or _gy == 0 then return end
         local ux, uy = cy / _gx, cp / _gy
@@ -12155,7 +12204,7 @@ local Aimbot = {}
         _sx, _sy, _fx, _fy = 0, 0, 0, 0
         _haveCam, _ramp, _notified = false, 0, nil
         _auth = 1.0
-        if _bound and not (Config.Trigger and Config.TriggerAim) then
+        if _bound and not (Config.Trigger and (Config.TriggerAim or Config.TriggerAssist or State.LockTrig ~= nil)) then
             pcall(function() RunService:UnbindFromRenderStep("LuaHook_Aimbot") end)
             _bound = false
         end
@@ -12164,7 +12213,7 @@ local Aimbot = {}
         if _dbgT  then _dbgT.Visible  = false end
     end
     function Aimbot.refresh()
-        local need = Config.Aimbot or (Config.Trigger and Config.TriggerAim)
+        local need = Config.Aimbot or (Config.Trigger and (Config.TriggerAim or Config.TriggerAssist or State.LockTrig ~= nil))
         if need and not _bound then
             RunService:BindToRenderStep("LuaHook_Aimbot", Enum.RenderPriority.Camera.Value + 1, function(dt)
                 pcall(step, dt)
@@ -12353,6 +12402,7 @@ do
         end
         _lastFire = now
         _shotChar = pl.Character
+        State.TrigShotAt = now
         askToShoot()
     end
     function Trigger.enable()
@@ -13603,6 +13653,18 @@ local ESP = {}
             rim.Transparency = 0.45; rim.Visible = true
         end
     end
+    -- You are in the lobby when the game has no duel for you.
+    local duelController, lobbyCheckAt, lobbyState = nil, 0, false
+    task.spawn(function()
+        duelController = loadGameModule(lp.PlayerScripts, { "Controllers", "DuelController" })
+    end)
+    local function inLobby()
+        if not duelController or tick() < lobbyCheckAt then return lobbyState end
+        lobbyCheckAt = tick() + 0.5
+        local ok, duel = pcall(function() return duelController:GetDuel(lp) end)
+        lobbyState = ok and duel == nil
+        return lobbyState
+    end
     local function render()
         local _now = tick()
         local _dt  = _now - _lastRenderT
@@ -13610,7 +13672,7 @@ local ESP = {}
         _lastRenderT = _now
         _espFrame = _espFrame + 1
         _createBudget = CREATE_BUDGET_PER_FRAME
-        if not Config.ESP then
+        if not Config.ESP or inLobby() then
             State.PrimaryTarget = nil
             for _, o in pairs(State.ESPObjects) do hideAll(o, true) end
             for _, d in ipairs(_radarO.drawings) do d.Visible = false end
@@ -14465,6 +14527,10 @@ do
         Min=1, Max=100, Rounding=0, Suffix='%', Callback=function(v) Config.TriggerHitChance = v end })
     TB:AddSlider('TriggerMaxDist', { Text='Max distance', Default=Config.TriggerMaxDist,
         Min=25, Max=500, Rounding=0, Callback=function(v) Config.TriggerMaxDist = v end })
+    TB:AddToggle('TriggerAssist', { Text='Assist within 6 degrees', Default=Config.TriggerAssist,
+        Callback=function(v) Config.TriggerAssist = v; Aimbot.refresh() end })
+    TB:AddSlider('TriggerLockStrength', { Text='Lock strength', Default=Config.TriggerLockStrength,
+        Min=1, Max=100, Rounding=0, Suffix='%', Callback=function(v) Config.TriggerLockStrength = v end })
     TB:AddDivider('Aim mode')
     TB:AddToggle('TriggerAim', { Text='Modes', Default=Config.TriggerAim,
         Callback=function(v) Config.TriggerAim = v; Aimbot.refresh() end })
@@ -15155,6 +15221,44 @@ do
         Text = 'Mode',
         Callback = function(v) Config.AutoQueueMode = v end })
     aqDep:SetupDependencies({ { Toggles.AutoQueue, true } })
+
+    MG:AddToggle('FullAuto', { Text = 'Full auto', Default = Config.FullAuto,
+        Callback = function(v) Config.FullAuto = v end })
+    -- Remember whether the click was on the UI, so menu clicks don't shoot.
+    local clickOnUi, nextShot = false, 0
+    if shared._LH_FullAutoConns then
+        for _, c in ipairs(shared._LH_FullAutoConns) do c:Disconnect() end
+    end
+    shared._LH_FullAutoConns = {
+        UserInputService.InputBegan:Connect(function(input, processed)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 then clickOnUi = processed end
+        end),
+        RunService.Heartbeat:Connect(function()
+            if not Config.FullAuto or UserInputService:GetFocusedTextBox() then return end
+            local lf = Rivals.Fighter and Rivals.Fighter.LocalFighter
+            local it = lf and lf.EquippedItem
+            if not it or type(it.StartShooting) ~= "function" or type(it.StartReloading) ~= "function" then return end
+            local held = false
+            if isMobile then
+                pcall(function()
+                    local controls = require(lp.PlayerScripts.Controllers.ControlsController)
+                    held = controls:IsMobileInputDown("Shoot")
+                end)
+            else
+                held = not clickOnUi and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+            end
+            local now = tick()
+            if not held or now < nextShot then return end
+            nextShot = now + (tonumber(it.Info and it.Info.ShootCooldown) or 0.1)
+            local setId = setthreadidentity or setidentity
+            if setId then setId(2) end
+            pcall(function()
+                it:Input("StartShooting")
+                it:Input("FinishShooting")
+            end)
+            if setId then setId(8) end
+        end),
+    }
 end
 do
     local DS = Tabs.Misc:AddRightGroupbox('Device Spoofer')
@@ -15354,6 +15458,7 @@ do
         btn, stroke, corner = makeButton(stateKey, defaultPos, function()
             if State[stateKey] then
                 State[stateKey] = nil
+                Aimbot.refresh()
             else
                 -- Locking with the triggerbot off switches it on.
                 if stateKey == "LockTrig" and not Config.Trigger then
@@ -15361,6 +15466,7 @@ do
                 end
                 State[stateKey] = nearestToCrosshair()
                 if not State[stateKey] then Library:Notify(title .. ": no target found", 2) end
+                Aimbot.refresh()
             end
             refresh()
         end)
@@ -15369,6 +15475,34 @@ do
     end
     addLock("LockTrig", "Lock (Triggerbot)", UDim2.fromOffset(40, 220))
     addLock("LockAim", "Lock (Aimbot)", UDim2.fromOffset(40, 280))
+
+    -- Drop the triggerbot lock when the round ends or the triggerbot is turned off.
+    local function releaseTrigLock()
+        if not State.LockTrig then return end
+        State.LockTrig, State.TrigShotAt = nil, nil
+        locks.LockTrig.refresh()
+        Aimbot.refresh()
+    end
+    local duels, wasInRound, checkAt = nil, false, 0
+    task.spawn(function()
+        duels = loadGameModule(lp.PlayerScripts, { "Controllers", "DuelController" })
+    end)
+    for _, c in ipairs(shared._LH_LockConns or {}) do c:Disconnect() end
+    shared._LH_LockConns = {
+        -- A respawn also means a new round.
+        lp.CharacterAdded:Connect(releaseTrigLock),
+        RunService.Heartbeat:Connect(function()
+            if not Config.Trigger then releaseTrigLock() end
+            if not duels or tick() < checkAt then return end
+            checkAt = tick() + 0.25
+            local ok, status = pcall(function()
+                return duels:GetDuel(lp).DuelInterface.ClientDuel:Get("Status")
+            end)
+            local inRound = ok and status == "RoundStarted"
+            if wasInRound and not inRound then releaseTrigLock() end
+            wasInRound = inRound
+        end),
+    }
 
     -- Drop locks when the target dies or leaves.
     task.spawn(function()
@@ -15986,6 +16120,10 @@ local _origUnload = Library.Unload
 Library.Unload = function(self, ...)
     _wmAlive = false
     pcall(function()
+        for _, c in ipairs(shared._LH_FullAutoConns or {}) do c:Disconnect() end
+        shared._LH_FullAutoConns = nil
+        for _, c in ipairs(shared._LH_LockConns or {}) do c:Disconnect() end
+        shared._LH_LockConns = nil
         if shared._LH_GunOrig and Rivals.Gun then
             if setreadonly then pcall(setreadonly, Rivals.Gun, false) end
             Rivals.Gun.StartShooting = shared._LH_GunOrig
