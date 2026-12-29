@@ -15311,6 +15311,7 @@ do
     pcall(function() gui.Parent = (gethui and gethui()) or game:GetService("CoreGui") end)
     if not gui.Parent then gui.Parent = lp:WaitForChild("PlayerGui") end
     extra.gui = gui
+    State.ButtonGui = gui
 
     -- Draggable floating button, click toggles, drag moves it anywhere.
     local function makeButton(id, defaultPos, onClick)
@@ -15969,6 +15970,34 @@ do
 end
 do
     local L = Tabs.Settings:AddLeftGroupbox('Menu')
+    -- Hides the on-screen buttons without changing which ones are turned on.
+    L:AddToggle('HideOpenButtons', { Text = 'Hide open buttons', Default = false,
+        Callback = function(v)
+            if State.ButtonGui then State.ButtonGui.Enabled = not v end
+            -- The menu's own "Toggle UI" and "Lock" buttons on mobile.
+            for _, child in ipairs(Library.ScreenGui:GetChildren()) do
+                if child:IsA("Frame") and child.ZIndex == 200 and child.Size.Y.Offset == 30 then
+                    child.Visible = not v
+                end
+            end
+            if v and isMobile then
+                Library:Notify('Tap the top-left corner 3 times to show the buttons again', 6)
+            end
+        end })
+    -- Way back on mobile, since hiding also removes the menu button.
+    local cornerTaps, lastTap = 0, 0
+    Library:GiveSignal(UserInputService.InputBegan:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.Touch then return end
+        if input.Position.X > 120 or input.Position.Y > 90 then return end
+        local toggle = Toggles.HideOpenButtons
+        if not (toggle and toggle.Value) then return end
+        cornerTaps = (tick() - lastTap <= 0.6) and cornerTaps + 1 or 1
+        lastTap = tick()
+        if cornerTaps >= 3 then
+            cornerTaps = 0
+            toggle:SetValue(false)
+        end
+    end))
     L:AddDropdown('GUIToggleKey', {
         Values = {'RightShift','LeftShift','RightControl','LeftControl','RightAlt','LeftAlt',
                   'F1','F2','F3','F4','F5','F6','F7','F8','F9','F10','F11','F12',
